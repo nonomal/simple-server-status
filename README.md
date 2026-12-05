@@ -1,123 +1,77 @@
-## SimpleServerStatus
+# Simple Server Status
 
-一款`极简探针` 云探针、多服务器探针。基于Golang + Vue实现。
+[![GitHub release](https://img.shields.io/github/release/ruanun/simple-server-status.svg)](https://github.com/ruanun/simple-server-status/releases)
+[![CI](https://github.com/ruanun/simple-server-status/actions/workflows/ci.yml/badge.svg)](https://github.com/ruanun/simple-server-status/actions/workflows/ci.yml)
+[![Docker Pulls](https://img.shields.io/docker/pulls/ruanun/sssd)](https://hub.docker.com/r/ruanun/sssd)
+[![License](https://img.shields.io/github/license/ruanun/simple-server-status.svg)](LICENSE)
 
-演示地址：[https://sssd.ions.top/](https://sssd.ions.top/)
+极简的多服务器探针：Dashboard 为单个 Go 程序加 SQLite 数据库，Agent 为单个 Go 程序，通过 WebSocket 上报。
 
-### 部署
+## 特性
 
-到`Releases`按照平台下载对应文件，并解压缩
+- 实时状态：CPU、内存、硬盘、网速、负载、连接数，每 2 秒推送到浏览器
+- 历史趋势：实时 / 1h / 6h / 24h / 7d；在线率（24 小时 / 7 天）与当月每日流量图
+- 月流量配额（可选入站、出站或合计，自定义重置日），到期日与价格
+- 按分组、地区筛选，卡片与列表两种视图
+- 公开状态页支持公告，单台服务器可设为仅登录可见
+- 管理后台：增删改服务器、拖拽排序、费用汇总与到期列表、Agent 版本与升级入口、随时查看 Linux / Windows 一键安装命令
+- 通知：离线 / 恢复、持续高负载 / 恢复、重启、公网 IP 变化、即将到期、月流量超阈值，支持 Webhook 与 Telegram
+- 事件记录：离线、高负载、重启、公网 IP 变化，不配置通知也会记录，连同通知发送记录在后台「事件」页可查（详情页显示最近离线），保留 90 天
+- IPv4 / IPv6 标记：状态页与后台显示服务器的公网协议栈支持情况
+- 导入导出 JSON，便于整机迁移
+- 亮 / 暗主题，中文 / 英文界面
 
-#### agent
+## 快速开始
 
-```shell
-mkdir /etc/sssa/
-cp sssa /etc/sssa/sssa
-chmod +x /etc/sssa/sssa
-cp sss-agent.yaml.example /etc/sssa/sss-agent.yaml
-#修改 /etc/sssa/sss-agent.yaml里面的相关配置参数。
+> 2.0 为整体重写，不兼容 1.x 的配置与数据。从 1.x 升级见 [部署 · 从 1.x 升级](docs/deployment.md#从-1x-升级)。
 
-cp sssa.service /etc/systemd/system/
-systemctl daemon-reload
-systemctl enable sssa
-#启动
-systemctl start sssa
-```
-其他命令（停止、启动、查看状态、查看日志）
-```shell
-#停止
-systemctl stop sssa
-#查看状态
-systemctl status sssa
-#查看日志
-journalctl -f -u sssa
-```
+启动 Dashboard：
 
-agnet的参数可以使用配置`sss-agent.yaml`，也可以命令行直接指定。 参数必须跟dashboard的`sss-dashboard.yaml`里面配置的对应
-
-#### dashboard
-
-参照[dashboard/sss-dashboard.yaml.example](dashboard/sss-dashboard.yaml.example) 配置好`sss-dashboard.yaml`
-
-docker部署
-
-```shell
-docker run --name sssd  --restart=unless-stopped -d -v ./sss-dashboard.yaml:/app/sss-dashboard.yaml -p 8900:8900 ruanun/sssd
+```bash
+docker run -d --name sss-dashboard --restart unless-stopped \
+  -p 8900:8900 -v sss-data:/app/data ruanun/sssd:latest
+docker logs sss-dashboard 2>&1 | grep password   # 首次生成的 admin 密码
 ```
 
-### 反代
+添加 Agent：
 
-**nginx**参照下面配置：
+1. 打开 `http://<服务器IP>:8900/login`，用 `admin` 登录。
+2. 在「服务器」页新建服务器，保存后弹出安装命令。
+3. 复制 Linux 或 Windows 命令到目标机器执行，回到首页即可看到该服务器上线。
 
-以下配置中的端口（8900）和websocket路径请应`sss-dashboard.yaml`中的配置
+详细步骤见 [快速开始](docs/getting-started.md)。
 
-```
-upstream sssd {
-  server 127.0.0.1:8900;
-}
-# map 指令根据客户端请求头中 $http_upgrade 的值构建 $connection_upgrade 的值；如果 $http_upgrade 没有匹配，默认值为 upgrade，如果 $http_upgrade 配置空字符串，值为 close
-map $http_upgrade $connection_upgrade {
-    default upgrade;
-    '' close;
-}
-```
+## 文档
 
-server块中配置：
+- [快速开始](docs/getting-started.md)：Docker 部署、首次登录、接入第一台服务器、重置密码
+- [部署](docs/deployment.md)：Docker / systemd、反向代理、Agent 安装与卸载、服务管理、升级备份、从 1.x 升级、从源码构建
+- [配置](docs/configuration.md)：Dashboard 与 Agent 参数、后台设置、服务器字段
+- [API](docs/api.md)：HTTP 接口、浏览器与 Agent 的 WebSocket 协议
 
-```
-location / {
-    proxy_set_header HOST $host;
-    proxy_set_header X-Forwarded-Proto $scheme;
-    proxy_set_header X-Real-IP $remote_addr;
-    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    proxy_pass http://sssd;
-}
- #代理websocket，这里的path请参考sss-dashboard.yaml 中的webSocketPath 
-location /ws-report {
-    # 代理转发目标
-    proxy_pass http://sssd;
+## 本地开发
 
-    # 请求服务器升级协议为 WebSocket
-    proxy_http_version 1.1;
-    proxy_set_header Upgrade $http_upgrade;
-    proxy_set_header Connection $connection_upgrade;
+需要 Go 1.26+、Node.js 22+、pnpm 10。
 
-    # 设置读写超时时间，默认 60s 无数据连接将会断开
-    proxy_read_timeout 300s;
-    proxy_send_timeout 300s;
-
-    proxy_set_header Host $host;
-    proxy_set_header X-Real-IP $remote_addr;
-    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-    proxy_set_header X-Forwarded-Host $host:$server_port;
-    proxy_set_header X-Forwarded-Server $host;
-    proxy_set_header X-Forwarded-Port $server_port;
-    proxy_set_header X-Forwarded-Proto $scheme;
-}
+```bash
+make help          # 列出全部命令
+make build         # 构建前端与两个程序，产物在 bin/
+make check         # go vet、golangci-lint、Go 测试、前端类型检查 / lint / 单元测试
+make e2e           # Playwright 端到端测试
 ```
 
-### 本地构建
+前端开发时先启动本地 Dashboard，再启动 Vite 开发服务器（`/api` 与 WebSocket 代理到 `http://127.0.0.1:8900`，可用环境变量 `SSS_DASHBOARD_TARGET` 修改）：
 
-- 前端
-
-```shell
-npm run build:prod
+```bash
+make run-dashboard   # 终端 1
+make dev-web         # 终端 2
 ```
 
-- 后端
+Windows 没有 make 时的等价命令见 [部署 - 从源码构建](docs/deployment.md#从源码构建)。
 
-    - 构建dashboard
+## 技术栈
 
-      因为需要内嵌web页面，所以需要把前端`dist`目录下的文件复制到`dashboard/public/dist`目录下面
-    
-      ```shell
-      cd dashboard && goreleaser release --snapshot --clean
-      ```
+Go（gin、coder/websocket、modernc.org/sqlite、cobra、gopsutil）；React 19、TypeScript、Vite、Tailwind CSS v4、shadcn/ui、TanStack Query、Recharts、i18next。
 
-    - 构建anent
+## License
 
-      ```shell
-      cd agent && goreleaser release --snapshot --clean
-      ```
-
-构建完成，查看dist目录下的文件
+[MIT](LICENSE)

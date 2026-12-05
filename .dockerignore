@@ -1,0 +1,12 @@
+# Docker 构建上下文白名单：只发送构建所需文件
+*
+!go.mod
+!go.sum
+!cmd
+!internal
+!web
+web/node_modules
+web/test-results
+web/playwright-report
+internal/dashboard/web/dist
+**/*_test.go

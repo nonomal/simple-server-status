@@ -1,0 +1,136 @@
+name: CI
+
+on:
+  push:
+    branches: [master, develop]
+  pull_request:
+    branches: [master, develop]
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    name: Go 检查与测试
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.26.x'
+      - name: 安装 golangci-lint
+        run: curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/HEAD/install.sh | sh -s -- -b "$(go env GOPATH)/bin" v2.14.0
+      - name: golangci-lint
+        run: golangci-lint run --timeout=5m ./...
+      - name: go vet
+        run: go vet ./...
+      - name: go test
+        run: go test ./...
+      - name: 竞态检测
+        run: go test -race ./...
+      - name: 交叉编译 Agent
+        run: |
+          GOOS=windows GOARCH=amd64 go build -o /dev/null ./cmd/sss-agent
+          GOOS=darwin GOARCH=arm64 go build -o /dev/null ./cmd/sss-agent
+          GOOS=freebsd GOARCH=amd64 go build -o /dev/null ./cmd/sss-agent
+          GOOS=linux GOARCH=arm GOARM=7 go build -o /dev/null ./cmd/sss-agent
+
+  web:
+    name: 前端检查、构建与端到端测试
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.26.x'
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - name: 安装依赖
+        working-directory: web
+        run: pnpm install --frozen-lockfile
+      - name: 类型检查、Lint、单元测试
+        working-directory: web
+        run: pnpm typecheck && pnpm lint && pnpm test && pnpm test:scripts
+      - name: 全新构建（make build）
+        run: make build
+      - name: 入口包体预算
+        working-directory: web
+        run: pnpm check:bundle
+      - name: 安装 Playwright Chromium
+        working-directory: web
+        run: pnpm exec playwright install --with-deps chromium
+      - name: 端到端测试
+        working-directory: web
+        run: pnpm test:e2e
+      - name: 上传 Playwright 报告
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-results
+          path: web/test-results
+          retention-days: 7
+
+  scripts:
+    name: 安装脚本（Linux）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: shellcheck
+        run: shellcheck -x scripts/install-agent.sh scripts/install-agent.test.sh
+      - name: 函数级测试
+        run: bash scripts/install-agent.test.sh
+
+  windows:
+    name: Windows（Agent 服务与安装脚本）
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.26.x'
+      - name: Agent 测试
+        run: go test ./cmd/sss-agent/...
+      - name: 安装脚本测试（PowerShell 7）
+        shell: pwsh
+        run: ./scripts/install-agent.test.ps1
+      - name: 安装脚本测试（Windows PowerShell 5.1）
+        shell: powershell
+        run: ./scripts/install-agent.test.ps1
+
+  release-config:
+    name: 检查 GoReleaser 配置
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: goreleaser/goreleaser-action@v7
+        with:
+          version: '~> v2'
+          args: check
+
+  security:
+    name: 安全扫描
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.26.x'
+      - name: gosec
+        uses: securego/gosec@v2.29.0
+        with:
+          args: '-fmt sarif -out results.sarif ./...'
+        continue-on-error: true
+      - name: 上传 SARIF
+        if: always() && hashFiles('results.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: results.sarif

@@ -1,0 +1,109 @@
+# GoReleaser 配置：https://goreleaser.com
+# 作者: ruan
+# 发布前必须先构建前端（make build-web），前端产物会嵌入 Dashboard
+version: 2
+
+before:
+  hooks:
+    # 防止前端未构建就发布出没有界面的 Dashboard
+    - sh -c 'test -f internal/dashboard/web/dist/index.html || { echo "缺少前端产物，请先运行 make build-web" >&2; exit 1; }'
+
+builds:
+  - id: agent
+    main: ./cmd/sss-agent
+    binary: sss-agent
+    env: [CGO_ENABLED=0]
+    goos: [linux, windows, darwin, freebsd]
+    goarch: [amd64, arm64, arm]
+    goarm: ["7"]
+    ignore:
+      - { goos: windows, goarch: arm }
+      - { goos: windows, goarch: arm64 }
+      - { goos: darwin, goarch: arm }
+      - { goos: freebsd, goarch: arm }
+    flags: [-trimpath]
+    ldflags:
+      - -s -w -X main.version={{ .Version }}
+
+  - id: dashboard
+    main: ./cmd/sss-dashboard
+    binary: sss-dashboard
+    env: [CGO_ENABLED=0]
+    goos: [linux, windows, darwin, freebsd]
+    goarch: [amd64, arm64, arm]
+    goarm: ["7"]
+    ignore:
+      - { goos: windows, goarch: arm }
+      - { goos: windows, goarch: arm64 }
+      - { goos: darwin, goarch: arm }
+      - { goos: freebsd, goarch: arm }
+    flags: [-trimpath]
+    ldflags:
+      - -s -w -X main.version={{ .Version }}
+
+# 归档名不含版本号且不包目录，安装脚本可直接使用 releases/latest/download/<文件名>
+archives:
+  - id: agent
+    ids: [agent]
+    formats: [tar.gz]
+    format_overrides:
+      - { goos: windows, formats: [zip] }
+    name_template: "sss-agent_{{ .Os }}_{{ .Arch }}{{ if .Arm }}v{{ .Arm }}{{ end }}"
+    wrap_in_directory: false
+    files: [LICENSE, configs/sss-agent.yaml.example]
+
+  - id: dashboard
+    ids: [dashboard]
+    formats: [tar.gz]
+    format_overrides:
+      - { goos: windows, formats: [zip] }
+    name_template: "sss-dashboard_{{ .Os }}_{{ .Arch }}{{ if .Arm }}v{{ .Arm }}{{ end }}"
+    wrap_in_directory: false
+    files: [LICENSE]
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+  # 安装脚本同样写入 checksums.txt，便于校验
+  extra_files:
+    - glob: scripts/install-agent.sh
+    - glob: scripts/install-agent.ps1
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-next"
+
+changelog:
+  sort: asc
+  use: github
+  filters:
+    exclude: ['^docs:', '^test:', '^chore:', '^ci:', 'Merge pull request', 'Merge branch']
+  groups:
+    - { title: 新功能, regexp: '^.*?feat(\([[:word:]]+\))??!?:.+$', order: 0 }
+    - { title: 问题修复, regexp: '^.*?fix(\([[:word:]]+\))??!?:.+$', order: 1 }
+    - { title: 性能优化, regexp: '^.*?perf(\([[:word:]]+\))??!?:.+$', order: 2 }
+    - { title: 其他, order: 999 }
+
+release:
+  github:
+    owner: ruanun
+    name: simple-server-status
+  prerelease: auto
+  mode: replace
+  name_template: "v{{ .Version }}"
+  extra_files:
+    - glob: scripts/install-agent.sh
+    - glob: scripts/install-agent.ps1
+  header: |
+    ## 安装
+
+    **Dashboard（Docker）**
+    ```bash
+    docker run -d --name sss-dashboard -p 8900:8900 -v sss-data:/app/data ruanun/sssd:{{ .Version }}
+    docker logs sss-dashboard   # 查看首次生成的 admin 密码
+    ```
+
+    **Agent**：登录后台 → 服务器 → 新建或点「安装命令」，复制 Linux / Windows 一键命令到目标机器执行。
+
+    完整文档见 [README](https://github.com/ruanun/simple-server-status/blob/master/README.md)，各版本变更见 [CHANGELOG](https://github.com/ruanun/simple-server-status/blob/master/CHANGELOG.md)。
+
+    2.0 不兼容 1.x 的配置与数据，从 1.x 升级见 [部署 · 从 1.x 升级](https://github.com/ruanun/simple-server-status/blob/master/docs/deployment.md#从-1x-升级)。

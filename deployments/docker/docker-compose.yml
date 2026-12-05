@@ -1,0 +1,25 @@
+# Simple Server Status Dashboard
+# 用法（仓库根目录）：docker compose -f deployments/docker/docker-compose.yml up -d
+# 首次启动会在日志中打印 admin 随机密码：docker logs sss-dashboard
+services:
+  dashboard:
+    image: ruanun/sssd:latest
+    # 从源码构建时改用：
+    # build:
+    #   context: ../..
+    #   dockerfile: deployments/docker/Dockerfile
+    container_name: sss-dashboard
+    restart: unless-stopped
+    ports:
+      - "8900:8900"
+    environment:
+      TZ: Asia/Shanghai
+      # 首次初始化时使用的管理员密码（不设置则随机生成）
+      # SSS_ADMIN_PASSWORD: "change-me-please"
+      # 位于反向代理之后时填写代理的 IP 或 CIDR，才能正确识别客户端 IP（登录限流依赖它）
+      # SSS_TRUSTED_PROXIES: "172.16.0.0/12"
+    volumes:
+      - sss-data:/app/data
+
+volumes:
+  sss-data:

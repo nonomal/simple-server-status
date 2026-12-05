@@ -1,0 +1,6 @@
+# Caddy 反向代理示例：自动申请 HTTPS 证书，WebSocket 无需额外配置
+# 把 status.example.com 换成你的域名；Dashboard 需设置 --trusted-proxies（或 SSS_TRUSTED_PROXIES）为 Caddy 所在地址
+status.example.com {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:8900
+}
